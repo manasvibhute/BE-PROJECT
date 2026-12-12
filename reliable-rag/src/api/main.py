@@ -26,6 +26,9 @@ from rag.preprocessing import clean_pages
 from rag.vector_store import FAISSVectorStore
 from verify.claim_decomposer import ClaimDecomposer
 from verify.evidence_retriever import EvidenceRetriever
+from verify.nli_scorer import TransformersNLIScorer
+from verify.schemas import NLISummary
+from verify.similarity_scorer import SimilarityScorer
 
 
 logger = logging.getLogger(__name__)
@@ -48,6 +51,8 @@ class DecomposeRequest(BaseModel):
 def create_app(
     settings: Settings | None = None,
     pipeline: RAGPipeline | None = None,
+    nli_scorer: object | None = None,
+    similarity_scorer: object | None = None,
 ) -> FastAPI:
     """Create the FastAPI application with optional injected dependencies."""
 
@@ -77,6 +82,16 @@ def create_app(
                 embedder,
                 store,
             )
+            application.state.nli_scorer = (
+                nli_scorer
+                if nli_scorer is not None
+                else TransformersNLIScorer()
+            )
+            application.state.similarity_scorer = (
+                similarity_scorer
+                if similarity_scorer is not None
+                else SimilarityScorer(embedder)
+            )
             if (resolved_settings.index_dir / "index.faiss").is_file():
                 application.state.pipeline.vector_store = FAISSVectorStore.load(
                     resolved_settings.index_dir
@@ -98,6 +113,20 @@ def create_app(
                 EvidenceRetriever(embedder, vector_store)
                 if embedder is not None and vector_store is not None
                 else None
+            )
+            application.state.nli_scorer = (
+                nli_scorer
+                if nli_scorer is not None
+                else None
+            )
+            application.state.similarity_scorer = (
+                similarity_scorer
+                if similarity_scorer is not None
+                else (
+                    SimilarityScorer(embedder)
+                    if embedder is not None
+                    else None
+                )
             )
         yield
 
@@ -147,6 +176,13 @@ def create_app(
         )
         evidence_claims = []
         evidence_started = time.perf_counter()
+        meaning_started = time.perf_counter()
+        meaning_warnings = list(result.warnings)
+        include_meaning_stage = (
+            pipeline is None
+            or nli_scorer is not None
+            or similarity_scorer is not None
+        )
         for claim in result.claims:
             evidence_items = []
             if evidence_retriever is not None:
@@ -162,30 +198,134 @@ def create_app(
                 if evidence_items
                 else None
             )
+            nli_summary = None
+            if evidence_items:
+                meaning_scorer = application.state.nli_scorer
+                meaning_similarity_scorer = application.state.similarity_scorer
+                pairs = [
+                    (item.text, claim.text)
+                    for item in evidence_items
+                ]
+                if meaning_scorer is None:
+                    nli_results = []
+                else:
+                    try:
+                        nli_results = []
+                        for item in evidence_items:
+                            if hasattr(meaning_scorer, "score_passage"):
+                                nli_results.append(
+                                    meaning_scorer.score_passage(
+                                        item.text,
+                                        claim.text,
+                                    )
+                                )
+                            else:
+                                nli_results.extend(
+                                    meaning_scorer.score_pairs(
+                                        [(item.text, claim.text)]
+                                    )
+                                )
+                    except Exception as error:
+                        logger.warning("Meaning check unavailable: %s", error)
+                        nli_results = []
+                        meaning_warnings.append(
+                            f"Meaning check unavailable: {error}"
+                        )
+
+                try:
+                    similarities = (
+                        meaning_similarity_scorer.score(
+                            claim.text,
+                            [item.text for item in evidence_items],
+                        )
+                        if meaning_similarity_scorer is not None
+                        else []
+                    )
+                except Exception as error:
+                    logger.warning("Similarity check unavailable: %s", error)
+                    similarities = []
+
+                enriched_items = []
+                for index, item in enumerate(evidence_items):
+                    nli_result = (
+                        nli_results[index]
+                        if index < len(nli_results)
+                        else None
+                    )
+                    semantic_similarity = (
+                        similarities[index]
+                        if index < len(similarities)
+                        else None
+                    )
+                    enriched_items.append(
+                        item.model_copy(
+                            update={
+                                "nli": nli_result,
+                                "semantic_similarity": semantic_similarity,
+                            }
+                        )
+                    )
+                evidence_items = enriched_items
+
+                if nli_results:
+                    best_support = max(
+                        zip(evidence_items, nli_results),
+                        key=lambda pair: pair[1].entailment,
+                    )
+                    strongest_contradiction = max(
+                        zip(evidence_items, nli_results),
+                        key=lambda pair: pair[1].contradiction,
+                    )
+                    nli_summary = NLISummary(
+                        best_support_evidence_id=best_support[0].evidence_id,
+                        best_support_probability=(
+                            best_support[1].entailment
+                        ),
+                        strongest_contradiction_evidence_id=(
+                            strongest_contradiction[0].evidence_id
+                        ),
+                        strongest_contradiction_probability=(
+                            strongest_contradiction[1].contradiction
+                        ),
+                    )
             evidence_claims.append(
                 claim.model_copy(
                     update={
                         "evidence": evidence_items,
                         "retrieval_confidence": retrieval_confidence,
                         "duplicates_removed": duplicates_removed,
+                        "nli_summary": nli_summary,
                     }
                 ).model_dump()
             )
         evidence_latency = time.perf_counter() - evidence_started
+        meaning_latency = time.perf_counter() - meaning_started
 
         return {
             "original_answer": result.original_answer,
             "claims": evidence_claims,
             "method": result.method,
-            "warnings": result.warnings,
+            "warnings": meaning_warnings,
             "ignored_references": result.ignored_references,
-            "stages_completed": [
+            "stages_completed": (
+                [
                 "decomposition",
                 "evidence_retrieval",
-            ],
+                ]
+                + (
+                    ["meaning_check"]
+                    if include_meaning_stage
+                    else []
+                )
+            ),
             "stage_latencies": {
                 "decomposition": decomposition_latency,
                 "evidence_retrieval": evidence_latency,
+                **(
+                    {"meaning_check": meaning_latency}
+                    if include_meaning_stage
+                    else {}
+                ),
             },
         }
 

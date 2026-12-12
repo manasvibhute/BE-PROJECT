@@ -3,6 +3,27 @@ from typing import Literal
 from pydantic import BaseModel
 
 
+class NLIResult(BaseModel):
+    """Probabilities from a meaning check for one passage and claim."""
+
+    entailment: float
+    neutral: float
+    contradiction: float
+    model_name: str
+    key_premise: str | None = None
+    max_contradiction: float | None = None
+    max_contradiction_premise: str | None = None
+
+
+class NLISummary(BaseModel):
+    """Summary of strongest NLI outcomes across one claim's passages."""
+
+    best_support_evidence_id: str | None = None
+    best_support_probability: float | None = None
+    strongest_contradiction_evidence_id: str | None = None
+    strongest_contradiction_probability: float | None = None
+
+
 class EvidenceItem(BaseModel):
     """One retrieved passage matching a factual claim."""
 
@@ -14,6 +35,8 @@ class EvidenceItem(BaseModel):
     score: float
     rank: int
     in_original_retrieval: bool
+    nli: NLIResult | None = None
+    semantic_similarity: float | None = None
 
 
 class ClaimEvidence(BaseModel):
@@ -23,6 +46,7 @@ class ClaimEvidence(BaseModel):
     evidence: list[EvidenceItem]
     retrieval_confidence: float | None
     duplicates_removed: int = 0
+    nli_summary: NLISummary | None = None
 
 
 class Claim(BaseModel):
@@ -34,6 +58,7 @@ class Claim(BaseModel):
     evidence: list[EvidenceItem] | None = None
     retrieval_confidence: float | None = None
     duplicates_removed: int = 0
+    nli_summary: NLISummary | None = None
 
 
 class DecompositionResult(BaseModel):

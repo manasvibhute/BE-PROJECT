@@ -6,6 +6,7 @@ from typing import Any
 from rag.llm import LLMClient
 
 from .schemas import Claim, DecompositionResult
+from .config import EvidenceSettings
 from .text_utils import extract_numbers, strip_reference_markers
 
 
@@ -25,6 +26,12 @@ Rules:
 - Skip greetings, opinions, disclaimers, and non-factual text.
 - Section, clause, page and passage numbers are references, not facts.
 - Never create a claim whose only content is a reference number.
+- Do not split a sentence into separate claims when one part is the condition,
+  purpose, reason or consequence of the other. Keep conditions such as
+  "to be eligible", "if", "unless", "provided that", "so that" and "because"
+  attached to the fact they qualify.
+- Never output a claim that states only a condition or consequence as an
+  obligation. Do not output claims that say the same thing.
 - If the answer contains no factual claims, return {{"claims": []}}.
 
 Example 1:
@@ -39,10 +46,68 @@ Example 3:
 Answer: "Work submitted within 24 hours receives a penalty of 10% of available marks (Section 4.1)."
 Output: {{"claims":[{{"text":"Work submitted within 24 hours receives a penalty of 10% of available marks.","source_sentence":"Work submitted within 24 hours receives a penalty of 10% of available marks."}}]}}
 
+Example 4:
+Answer: "A student must attend at least 75 percent of eligible instructional sessions in each course to be eligible for the regular end-semester examination in that course."
+Output: {{"claims":[{{"text":"A student must attend at least 75 percent of eligible instructional sessions in each course to be eligible for the regular end-semester examination in that course.","source_sentence":"A student must attend at least 75 percent of eligible instructional sessions in each course to be eligible for the regular end-semester examination in that course."}}]}}
+
+Example 5:
+Answer: "Attendance is calculated separately for every course and projects are submitted every Friday."
+Output: {{"claims":[{{"text":"Attendance is calculated separately for every course.","source_sentence":"Attendance is calculated separately for every course."}},{{"text":"Projects are submitted every Friday.","source_sentence":"Projects are submitted every Friday."}}]}}
+
 Answer:
 {answer}
 
 JSON:"""
+
+
+def _content_words(text: str) -> set[str]:
+    """Extract lowercased non-stopword content words."""
+
+    stopwords = {
+        "a", "an", "and", "at", "by", "for", "from", "in", "of",
+        "on", "or", "the", "to", "with", "is", "are", "was", "were",
+        "that", "this", "it", "its", "each",
+    }
+    return {
+        word
+        for word in re.findall(r"[A-Za-z0-9]+(?:[.%][A-Za-z0-9]+)*", text.lower())
+        if word not in stopwords
+    }
+
+
+def _is_condition_or_consequence_fragment(text: str) -> bool:
+    """Detect standalone condition/consequence fragments from split sentences."""
+
+    lowered = text.strip().lower()
+    return lowered.startswith(
+        (
+            "to be ",
+            "in order to ",
+            "so that ",
+            "provided that ",
+            "unless ",
+            "if ",
+            "because ",
+        )
+    )
+
+
+def _claims_are_near_duplicate(
+    left: str,
+    right: str,
+    threshold: float,
+) -> bool:
+    """Return whether two claims are content-subset or high-overlap duplicates."""
+
+    left_words = _content_words(left)
+    right_words = _content_words(right)
+    if not left_words or not right_words:
+        return False
+    if left_words.issubset(right_words) or right_words.issubset(left_words):
+        return True
+    intersection = left_words & right_words
+    smaller = min(len(left_words), len(right_words))
+    return smaller > 0 and len(intersection) / smaller >= threshold
 
 
 def _is_reference_only(text: str) -> bool:
@@ -129,6 +194,15 @@ class ClaimDecomposer:
             )
             if not text:
                 continue
+            if _is_condition_or_consequence_fragment(text):
+                claim_id = f"C{len(claims) + 1:03d}"
+                warning = (
+                    f"Dropped claim {claim_id}: standalone condition or "
+                    "consequence fragment"
+                )
+                warnings.append(warning)
+                logger.warning(warning)
+                continue
             if len(text.split()) < 3 and _is_reference_only(text):
                 claim_id = f"C{len(claims) + 1:03d}"
                 warning = (
@@ -155,6 +229,41 @@ class ClaimDecomposer:
             if duplicate_key in seen:
                 continue
             seen.add(duplicate_key)
+
+            threshold = EvidenceSettings().claim_dedup_overlap
+            near_duplicate_index: int | None = None
+            for index, existing in enumerate(claims):
+                if _claims_are_near_duplicate(
+                    existing.text,
+                    text,
+                    threshold,
+                ):
+                    near_duplicate_index = index
+                    break
+
+            if near_duplicate_index is not None:
+                existing = claims[near_duplicate_index]
+                if len(text) > len(existing.text):
+                    warning = (
+                        f"Dropped near-duplicate claim C{near_duplicate_index + 1:03d}: "
+                        "kept the more specific claim"
+                    )
+                    warnings.append(warning)
+                    logger.warning(warning)
+                    claims[near_duplicate_index] = Claim(
+                        claim_id=f"C{near_duplicate_index + 1:03d}",
+                        text=text,
+                        source_sentence=source_sentence or cleaned_answer,
+                    )
+                else:
+                    warning = (
+                        f"Dropped near-duplicate claim "
+                        f"C{len(claims) + 1:03d}: kept the more specific claim"
+                    )
+                    warnings.append(warning)
+                    logger.warning(warning)
+                continue
+
             claims.append(
                 Claim(
                     claim_id=f"C{len(claims) + 1:03d}",
@@ -162,6 +271,11 @@ class ClaimDecomposer:
                     source_sentence=source_sentence or cleaned_answer,
                 )
             )
+
+        claims = [
+            claim.model_copy(update={"claim_id": f"C{index:03d}"})
+            for index, claim in enumerate(claims, start=1)
+        ]
 
         if not claims:
             warning = "Claim decomposition produced no valid claims; used fallback."
@@ -264,6 +378,15 @@ class ClaimDecomposer:
         warnings.append(warning)
         cleaned_numbers = extract_numbers(normalized_answer)
         for sentence in sentences:
+            if _is_condition_or_consequence_fragment(sentence):
+                claim_id = f"C{len(claims) + 1:03d}"
+                drop_warning = (
+                    f"Dropped claim {claim_id}: standalone condition or "
+                    "consequence fragment"
+                )
+                warnings.append(drop_warning)
+                logger.warning(drop_warning)
+                continue
             if len(sentence.split()) < 3 and _is_reference_only(sentence):
                 claim_id = f"C{len(claims) + 1:03d}"
                 drop_warning = (
@@ -288,6 +411,33 @@ class ClaimDecomposer:
             if duplicate_key in seen:
                 continue
             seen.add(duplicate_key)
+
+            threshold = EvidenceSettings().claim_dedup_overlap
+            near_duplicate_index: int | None = None
+            for index, existing in enumerate(claims):
+                if _claims_are_near_duplicate(
+                    existing.text,
+                    sentence,
+                    threshold,
+                ):
+                    near_duplicate_index = index
+                    break
+            if near_duplicate_index is not None:
+                existing = claims[near_duplicate_index]
+                if len(sentence) > len(existing.text):
+                    claims[near_duplicate_index] = Claim(
+                        claim_id=f"C{near_duplicate_index + 1:03d}",
+                        text=sentence,
+                        source_sentence=sentence,
+                    )
+                drop_warning = (
+                    f"Dropped near-duplicate claim "
+                    f"C{len(claims) + 1:03d}: kept the more specific claim"
+                )
+                warnings.append(drop_warning)
+                logger.warning(drop_warning)
+                continue
+
             claims.append(
                 Claim(
                     claim_id=f"C{len(claims) + 1:03d}",
@@ -295,6 +445,11 @@ class ClaimDecomposer:
                     source_sentence=sentence,
                 )
             )
+
+        claims = [
+            claim.model_copy(update={"claim_id": f"C{index:03d}"})
+            for index, claim in enumerate(claims, start=1)
+        ]
 
         return DecompositionResult(
             original_answer=original_answer,

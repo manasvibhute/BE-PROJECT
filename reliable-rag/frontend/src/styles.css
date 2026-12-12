@@ -759,6 +759,97 @@ h2 {
   background: #aab2be;
 }
 
+.nli-summary-lines {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  padding: 8px 10px 0;
+  font-size: 12px;
+}
+
+.nli-summary-lines p {
+  margin: 0;
+}
+
+.closest-support-badge {
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #31527d;
+  padding: 4px 7px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.meaning-check {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.meaning-check h4 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.meaning-row {
+  margin-top: 7px;
+}
+
+.meaning-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.meaning-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dfe5ed;
+}
+
+.meaning-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #7a9ed8;
+}
+
+.meaning-bar.similarity span {
+  background: #8a96a8;
+}
+
+.key-premise,
+.contradiction-premise {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.key-premise {
+  margin: 8px 0;
+}
+
+.key-premise summary {
+  cursor: pointer;
+}
+
+.key-premise p {
+  margin: 5px 0 0;
+  line-height: 1.45;
+}
+
+.contradiction-premise {
+  margin: 8px 0 0;
+  line-height: 1.45;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 16px;

@@ -90,6 +90,26 @@ function EvidenceCard({ claims }) {
                   </span>
                   <span className="details-chevron" aria-hidden="true">⌄</span>
                 </summary>
+                {claim.nli_summary && (
+                  <div className="nli-summary-lines">
+                    {claim.nli_summary.best_support_evidence_id &&
+                      claim.nli_summary.best_support_probability != null && (
+                        <p>
+                          Best support:{" "}
+                          {Math.round(claim.nli_summary.best_support_probability * 100)}%
+                          {" "}({claim.nli_summary.best_support_evidence_id})
+                        </p>
+                      )}
+                    {claim.nli_summary.strongest_contradiction_evidence_id &&
+                      claim.nli_summary.strongest_contradiction_probability != null && (
+                        <p>
+                          Strongest opposite:{" "}
+                          {Math.round(claim.nli_summary.strongest_contradiction_probability * 100)}%
+                          {" "}({claim.nli_summary.strongest_contradiction_evidence_id})
+                        </p>
+                      )}
+                  </div>
+                )}
                 {Number(claim.duplicates_removed) > 0 && (
                   <p className="duplicates-hidden">
                     {claim.duplicates_removed} near-identical{" "}
@@ -103,6 +123,8 @@ function EvidenceCard({ claims }) {
                         0,
                         Math.min(100, Math.round(Number(item.score) * 100)),
                       );
+                      const isClosestSupport =
+                        claim.nli_summary?.best_support_evidence_id === item.evidence_id;
                       return (
                         <article className="evidence-passage" key={item.evidence_id}>
                           <div className="evidence-meta">
@@ -111,6 +133,11 @@ function EvidenceCard({ claims }) {
                             {item.in_original_retrieval && (
                               <span className="original-source-badge">
                                 also used to write the answer
+                              </span>
+                            )}
+                            {isClosestSupport && (
+                              <span className="closest-support-badge">
+                                closest support
                               </span>
                             )}
                           </div>
@@ -123,6 +150,85 @@ function EvidenceCard({ claims }) {
                             <span style={{ width: `${matchPercent}%` }} />
                           </div>
                           <small className="match-percent">{matchPercent}% match</small>
+                          {item.nli && (
+                            <div className="meaning-check">
+                              <h4>Meaning check</h4>
+                              {item.nli.key_premise && (
+                                <details className="key-premise">
+                                  <summary>Key sentence checked</summary>
+                                  <p>{item.nli.key_premise}</p>
+                                </details>
+                              )}
+                              {item.nli.max_contradiction != null &&
+                                item.nli.max_contradiction > 0.5 &&
+                                item.nli.max_contradiction_premise && (
+                                  <p className="contradiction-premise">
+                                    A sentence in this passage may say the opposite:
+                                    {" "}
+                                    {item.nli.max_contradiction_premise}
+                                  </p>
+                                )}
+                              {[
+                                {
+                                  label: "Passage supports the fact",
+                                  value: item.nli.entailment,
+                                },
+                                {
+                                  label: "Passage does not mention it",
+                                  value: item.nli.neutral,
+                                },
+                                {
+                                  label: "Passage says the opposite",
+                                  value: item.nli.contradiction,
+                                },
+                              ].map((row) => (
+                                <div className="meaning-row" key={row.label}>
+                                  <div className="meaning-label">
+                                    <span
+                                      title="How likely a trained language model thinks this passage supports, ignores or contradicts the fact. 'Does not mention it' is not the same as 'says the opposite'."
+                                    >
+                                      {row.label}
+                                    </span>
+                                    <strong>{Math.round(row.value * 100)}%</strong>
+                                  </div>
+                                  <div
+                                    className="meaning-bar"
+                                    title="How likely a trained language model thinks this passage supports, ignores or contradicts the fact. 'Does not mention it' is not the same as 'says the opposite'."
+                                  >
+                                    <span style={{ width: `${Math.round(row.value * 100)}%` }} />
+                                  </div>
+                                </div>
+                              ))}
+                              {item.semantic_similarity != null && (
+                                <div className="meaning-row">
+                                  <div className="meaning-label">
+                                    <span
+                                      title="Similar wording does not prove the fact is true."
+                                    >
+                                      Wording similarity
+                                    </span>
+                                    <strong>{Math.round(item.semantic_similarity * 100)}%</strong>
+                                  </div>
+                                  <div
+                                    className="meaning-bar similarity"
+                                    title="Similar wording does not prove the fact is true."
+                                  >
+                                    <span
+                                      style={{
+                                        width: `${Math.max(
+                                          0,
+                                          Math.min(
+                                            100,
+                                            Math.round(item.semantic_similarity * 100),
+                                          ),
+                                        )}%`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </article>
                       );
                     })}
@@ -237,11 +343,22 @@ function AnswerMessage({ message }) {
       )}
 
       {!message.error && evidenceEnabled && (
-        <section className="coming-soon-card" aria-label="Coming soon">
+        <section
+          className="coming-soon-card"
+          aria-label="Meaning check status"
+        >
           <span className="coming-soon-dot" aria-hidden="true" />
           <div>
-            <h3>Meaning check and final label</h3>
-            <p>Coming soon</p>
+            <h3>
+              {message.meaningCheckDone
+                ? `Meaning check complete${message.meaningLatency != null ? ` · ${Number(message.meaningLatency).toFixed(2)}s` : ""}`
+                : "Meaning check and final label"}
+            </h3>
+            <p>
+              {message.meaningCheckDone
+                ? "Final label: coming soon"
+                : "Coming soon"}
+            </p>
           </div>
         </section>
       )}
@@ -398,6 +515,11 @@ export default function App() {
                   claimMethod: decomposition.method || "llm",
                   claimsError: "",
                   ignoredReferences: decomposition.ignored_references || [],
+                  meaningCheckDone:
+                    Array.isArray(decomposition.stages_completed) &&
+                    decomposition.stages_completed.includes("meaning_check"),
+                  meaningLatency:
+                    decomposition.stage_latencies?.meaning_check ?? null,
                 }
               : message,
           ),
