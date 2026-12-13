@@ -29,6 +29,8 @@ from verify.evidence_retriever import EvidenceRetriever
 from verify.nli_scorer import TransformersNLIScorer
 from verify.schemas import NLISummary
 from verify.similarity_scorer import SimilarityScorer
+from verify.labeller import label_claim, summarise
+from verify.config import EvidenceSettings
 
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,13 @@ class DecomposeRequest(BaseModel):
 
     answer: str = Field(min_length=1)
     original_chunk_ids: list[str] | None = None
+
+
+class VerifyTextRequest(BaseModel):
+    """Request body for checking a statement without generation."""
+
+    answer: str = Field(min_length=1)
+    question: str | None = None
 
 
 def create_app(
@@ -175,21 +184,26 @@ def create_app(
             application.state.evidence_retriever
         )
         evidence_claims = []
-        evidence_started = time.perf_counter()
-        meaning_started = time.perf_counter()
+        verdicts = []
+        evidence_total_seconds = 0.0
+        meaning_total_seconds = 0.0
+        labelling_total_seconds = 0.0
         meaning_warnings = list(result.warnings)
         include_meaning_stage = (
             pipeline is None
             or nli_scorer is not None
             or similarity_scorer is not None
         )
+        include_labelling_stage = include_meaning_stage
         for claim in result.claims:
             evidence_items = []
             if evidence_retriever is not None:
+                evidence_started = time.perf_counter()
                 evidence_items = evidence_retriever.retrieve(
                     claim.text,
                     request.original_chunk_ids or [],
                 )
+                evidence_total_seconds += time.perf_counter() - evidence_started
                 duplicates_removed = evidence_retriever.duplicates_removed
             else:
                 duplicates_removed = 0
@@ -200,6 +214,7 @@ def create_app(
             )
             nli_summary = None
             if evidence_items:
+                meaning_started = time.perf_counter()
                 meaning_scorer = application.state.nli_scorer
                 meaning_similarity_scorer = application.state.similarity_scorer
                 pairs = [
@@ -288,6 +303,17 @@ def create_app(
                             strongest_contradiction[1].contradiction
                         ),
                     )
+                meaning_total_seconds += time.perf_counter() - meaning_started
+            labelling_started = time.perf_counter()
+            labelling_settings = EvidenceSettings()
+            verdict = label_claim(
+                claim.text,
+                evidence_items,
+                labelling_settings,
+            )
+            labelling_total_seconds += time.perf_counter() - labelling_started
+            verdict.claim_id = claim.claim_id
+            verdicts.append(verdict)
             evidence_claims.append(
                 claim.model_copy(
                     update={
@@ -295,11 +321,30 @@ def create_app(
                         "retrieval_confidence": retrieval_confidence,
                         "duplicates_removed": duplicates_removed,
                         "nli_summary": nli_summary,
+                        "verdict": verdict,
                     }
                 ).model_dump()
             )
-        evidence_latency = time.perf_counter() - evidence_started
-        meaning_latency = time.perf_counter() - meaning_started
+        evidence_latency = evidence_total_seconds
+        meaning_latency = meaning_total_seconds
+        labelling_latency = labelling_total_seconds
+        labelling_summary = summarise(verdicts)
+        labelling_settings = EvidenceSettings()
+        config_snapshot = {
+            "nli_model_name": labelling_settings.nli_model_name,
+            "evidence_top_k": labelling_settings.evidence_top_k,
+            "evidence_candidate_k": labelling_settings.evidence_candidate_k,
+            "evidence_dedup_overlap": labelling_settings.evidence_dedup_overlap,
+            "label_support_threshold": labelling_settings.label_support_threshold,
+            "label_contradiction_threshold": labelling_settings.label_contradiction_threshold,
+            "label_low_support_threshold": labelling_settings.label_low_support_threshold,
+            "weights": {
+                "w_entailment": labelling_settings.w_entailment,
+                "w_similarity": labelling_settings.w_similarity,
+                "w_retrieval": labelling_settings.w_retrieval,
+                "w_contradiction": labelling_settings.w_contradiction,
+            },
+        }
 
         return {
             "original_answer": result.original_answer,
@@ -317,6 +362,11 @@ def create_app(
                     if include_meaning_stage
                     else []
                 )
+                + (
+                    ["labelling"]
+                    if include_labelling_stage
+                    else []
+                )
             ),
             "stage_latencies": {
                 "decomposition": decomposition_latency,
@@ -326,8 +376,31 @@ def create_app(
                     if include_meaning_stage
                     else {}
                 ),
+                **(
+                    {"labelling": labelling_latency}
+                    if include_labelling_stage
+                    else {}
+                ),
             },
+            "summary": labelling_summary,
+            "config_snapshot": config_snapshot,
         }
+
+    @application.post("/verify/text")
+    def verify_text(request: VerifyTextRequest) -> dict[str, object]:
+        """Decompose and verify a user-provided answer without generation."""
+
+        if not request.answer.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Answer cannot be empty",
+            )
+        return decompose(
+            DecomposeRequest(
+                answer=request.answer,
+                original_chunk_ids=None,
+            )
+        )
 
     @application.post("/upload")
     def upload(files: list[UploadFile] = File(...)) -> dict[str, object]:

@@ -1,3 +1,4 @@
+from enum import Enum
 from typing import Literal
 
 from pydantic import BaseModel
@@ -22,6 +23,30 @@ class NLISummary(BaseModel):
     best_support_probability: float | None = None
     strongest_contradiction_evidence_id: str | None = None
     strongest_contradiction_probability: float | None = None
+
+
+class ClaimLabel(str, Enum):
+    """Final plain label for a claim."""
+
+    SUPPORTED = "SUPPORTED"
+    CONTRADICTED = "CONTRADICTED"
+    UNSUPPORTED = "UNSUPPORTED"
+    UNCERTAIN = "UNCERTAIN"
+
+
+class ClaimVerdict(BaseModel):
+    """Pure labelling result for one claim."""
+
+    claim_id: str
+    label: ClaimLabel
+    reliability_score: float
+    reasons: list[str]
+    supporting_evidence_id: str | None = None
+    contradicting_evidence_id: str | None = None
+    number_check: Literal["match", "mismatch", "not_applicable"]
+    source: dict[str, str | int] | None = None
+    conflict_detected: bool = False
+    conflicting_sentence: str | None = None
 
 
 class EvidenceItem(BaseModel):
@@ -59,6 +84,7 @@ class Claim(BaseModel):
     retrieval_confidence: float | None = None
     duplicates_removed: int = 0
     nli_summary: NLISummary | None = None
+    verdict: ClaimVerdict | None = None
 
 
 class DecompositionResult(BaseModel):
@@ -69,3 +95,4 @@ class DecompositionResult(BaseModel):
     method: Literal["llm", "fallback"]
     warnings: list[str]
     ignored_references: list[str] = []
+

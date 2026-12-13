@@ -1,0 +1,12 @@
+[
+  {"id":"A1","statement":"A student must attend at least 75 percent of eligible instructional sessions.","expected_label":"SUPPORTED","note":"Proposed, to be verified by a human against the PDF: Section 4.1, page 4."},
+  {"id":"A2","statement":"Attendance is calculated separately for every course.","expected_label":"SUPPORTED","note":"Proposed, to be verified by a human against the PDF: Section 4.1, page 4."},
+  {"id":"A3","statement":"Attendance percentage equals attended sessions divided by total sessions multiplied by 100.","expected_label":"SUPPORTED","note":"Proposed, to be verified by a human against the PDF: Section 4.2, page 4."},
+  {"id":"A4","statement":"A student attends 36 of 48 eligible sessions, so the percentage is 75 percent.","expected_label":"SUPPORTED","note":"Proposed, to be verified by a human against the PDF: Section B.1, page 4."},
+  {"id":"A5","statement":"A student must attend at least 60 percent of eligible instructional sessions.","expected_label":"UNSUPPORTED","note":"Proposed, to be verified by a human against the PDF: wrong number, Section 4.1."},
+  {"id":"A6","statement":"A student must attend at least 80 percent of eligible instructional sessions.","expected_label":"UNSUPPORTED","note":"Proposed, to be verified by a human against the PDF: wrong number, Section 4.1."},
+  {"id":"A7","statement":"Students receive automatic project-extension approval.","expected_label":"UNSUPPORTED","note":"Proposed, to be verified by a human against the PDF: invented fact."},
+  {"id":"A8","statement":"The course library provides a free laptop to every student.","expected_label":"UNSUPPORTED","note":"Proposed, to be verified by a human against the PDF: invented fact."},
+  {"id":"A9","statement":"Attendance below 75 percent is always sufficient for examination eligibility.","expected_label":"CONTRADICTED","note":"Proposed, to be verified by a human against the PDF: contrary to Section 4.1."},
+  {"id":"A10","statement":"Attendance is optional and no attendance threshold applies.","expected_label":"CONTRADICTED","note":"Proposed, to be verified by a human against the PDF: contrary to Section 4.1."}
+]

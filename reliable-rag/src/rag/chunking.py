@@ -63,6 +63,44 @@ def _sentence_boundary(text: str, start: int, proposed_end: int) -> int | None:
     return max(candidates)
 
 
+def _word_boundary_before(text: str, proposed_end: int) -> int:
+    """Return the nearest end boundary that does not end inside a word."""
+
+    if proposed_end >= len(text):
+        return len(text)
+    if text[proposed_end].isspace():
+        end = proposed_end
+        while end < len(text) and text[end].isspace():
+            end += 1
+        return end
+    end = proposed_end
+    while end > 0 and not text[end - 1].isspace():
+        end -= 1
+    if end <= 0:
+        return proposed_end
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    return end
+
+
+def _word_boundary_after(text: str, position: int) -> int:
+    """Return the nearest start boundary that does not begin inside a word."""
+
+    if position <= 0:
+        return 0
+    if position >= len(text):
+        return len(text)
+    if text[position].isspace() or text[position - 1].isspace():
+        start = position
+        while start < len(text) and text[start].isspace():
+            start += 1
+        return start
+    start = position
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    return start
+
+
 def chunk_page(
     page: PageRecord,
     chunk_size: int,
@@ -109,6 +147,7 @@ def chunk_page(
         sentence_end = _sentence_boundary(text, start, proposed_end)
         end = proposed_end if sentence_end is None else sentence_end
         end = _safe_window_end(text, start, end)
+        end = _word_boundary_before(text, end)
         end = min(end, len(text))
 
         if end <= start:
@@ -129,7 +168,8 @@ def chunk_page(
         if end >= len(text):
             break
 
-        start = end - chunk_overlap
+        proposed_start = end - chunk_overlap
+        start = _word_boundary_after(text, proposed_start)
         if start < 0:
             start = 0
 

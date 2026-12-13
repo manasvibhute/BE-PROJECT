@@ -752,6 +752,149 @@ h2 {
   font-size: 12px;
 }
 
+.input-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 24px;
+}
+
+.input-mode-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mode-toggle {
+  display: flex;
+  gap: 4px;
+  border-radius: 8px;
+  background: #f1f4f8;
+  padding: 3px;
+}
+
+.mode-toggle button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 9px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.mode-toggle button.active {
+  background: var(--surface);
+  color: var(--navy);
+  box-shadow: 0 1px 4px rgb(27 36 48 / 8%);
+  font-weight: 700;
+}
+
+.final-label-card {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcfe;
+  padding: 16px;
+}
+
+.download-button {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--navy);
+  padding: 7px 9px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.final-label-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.final-label-row {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 10px;
+}
+
+.final-label-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.label-chip {
+  flex: none;
+  border-radius: 999px;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.label-chip.supported {
+  background: #e7f6ef;
+  color: #18794e;
+}
+
+.label-chip.contradicted {
+  background: #fdebea;
+  color: #b42318;
+}
+
+.label-chip.unsupported {
+  background: #edf0f4;
+  color: #687386;
+}
+
+.label-chip.uncertain {
+  background: #fff4d6;
+  color: #8a6500;
+}
+
+.reliability-row {
+  display: grid;
+  grid-template-columns: auto minmax(60px, 1fr) 38px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.reliability-bar {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dfe5ed;
+}
+
+.reliability-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.verdict-reasons {
+  margin: 8px 0 0;
+  color: var(--muted);
+  padding-left: 18px;
+  font-size: 11px;
+}
+
+.verdict-source {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .coming-soon-dot {
   width: 9px;
   height: 9px;

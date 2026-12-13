@@ -86,7 +86,19 @@ def split_sentences(text: str) -> list[str]:
     if not str(text or "").strip():
         return []
 
-    joined = re.sub(r"\s*\n+\s*", " ", str(text)).strip()
+    raw = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in raw.split("\n") if line.strip()]
+    units: list[str] = []
+    heading_re = re.compile(
+        r"^(?:(?:\d+(?:\.\d+)*)|(?:[A-Z](?:\.\d+)?)|(?:Appendix\s+[A-Z]))\s+"
+        r"[A-Z][A-Za-z -]{1,80}(?<!\.)$"
+    )
+    for line in lines:
+        if heading_re.match(line) and len(re.findall(r"[A-Za-z]+", line)) <= 10:
+            units.append(f"<HEADING>{line}")
+        else:
+            units.append(line)
+    joined = " ".join(units)
     protected: list[str] = []
 
     def protect(match: re.Match[str]) -> str:
@@ -146,17 +158,42 @@ def build_premises(
     if max_premises <= 0 or window <= 0:
         return []
 
-    sentences = split_sentences(passage)
+    heading_re = re.compile(
+        r"^(?:(?:\d+(?:\.\d+)*)|(?:[A-Z](?:\.\d+)?)|(?:Appendix\s+[A-Z]))\s+"
+        r"[A-Z][A-Za-z -]{1,80}(?<!\.)$"
+    )
+    sections: list[str] = []
+    current_lines: list[str] = []
+    raw = str(passage or "").replace("\r", "\n")
+    for line in raw.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if heading_re.match(line) and len(re.findall(r"[A-Za-z]+", line)) <= 10:
+            if current_lines:
+                sections.append(" ".join(current_lines))
+                current_lines = []
+        current_lines.append(line)
+    if current_lines:
+        sections.append(" ".join(current_lines))
+
+    sentences: list[str] = []
+    section_groups: list[list[str]] = []
+    for section in sections:
+        section_sentences = split_sentences(section)
+        sentences.extend(section_sentences)
+        section_groups.append(section_sentences)
     if not sentences:
         whole = re.sub(r"\s+", " ", str(passage or "")).strip()
         return [whole] if whole else []
 
     candidates: list[str] = []
-    for size in range(1, min(window, len(sentences)) + 1):
-        for start in range(0, len(sentences) - size + 1):
-            candidate = " ".join(sentences[start:start + size]).strip()
-            if candidate and candidate not in candidates:
-                candidates.append(candidate)
+    for group in section_groups:
+        for size in range(1, min(window, len(group)) + 1):
+            for start in range(0, len(group) - size + 1):
+                candidate = " ".join(group[start:start + size]).strip()
+                if candidate and candidate not in candidates:
+                    candidates.append(candidate)
 
     claim_words = {
         word

@@ -32,6 +32,12 @@ Rules:
   attached to the fact they qualify.
 - Never output a claim that states only a condition or consequence as an
   obligation. Do not output claims that say the same thing.
+- Keep exception and qualifier clauses (unless, except, subject to,
+  provided that, if) attached to the claim they qualify; never drop them.
+- Keep conditional sentences containing where, when, whenever, if, unless,
+  except, only if, only where, provided that, as long as, so that,
+  in order to, to be eligible, because, subject to, although, while as
+  one claim. Do not peel a condition off as a separate standalone fact.
 - If the answer contains no factual claims, return {{"claims": []}}.
 
 Example 1:
@@ -53,6 +59,10 @@ Output: {{"claims":[{{"text":"A student must attend at least 75 percent of eligi
 Example 5:
 Answer: "Attendance is calculated separately for every course and projects are submitted every Friday."
 Output: {{"claims":[{{"text":"Attendance is calculated separately for every course.","source_sentence":"Attendance is calculated separately for every course."}},{{"text":"Projects are submitted every Friday.","source_sentence":"Projects are submitted every Friday."}}]}}
+
+Example 6:
+Answer: "A student with attendance below 70 percent always makes a student eligible for the exception where documented exceptional circumstances exist and attendance is at least 65 percent."
+Output: {{"claims":[{{"text":"A student with attendance below 70 percent always makes a student eligible for the exception where documented exceptional circumstances exist and attendance is at least 65 percent.","source_sentence":"A student with attendance below 70 percent always makes a student eligible for the exception where documented exceptional circumstances exist and attendance is at least 65 percent."}}]}}
 
 Answer:
 {answer}
@@ -89,6 +99,37 @@ def _is_condition_or_consequence_fragment(text: str) -> bool:
             "if ",
             "because ",
         )
+    )
+
+
+CONDITIONAL_MARKERS = (
+    "where",
+    "when",
+    "whenever",
+    "if",
+    "unless",
+    "except",
+    "only if",
+    "only where",
+    "provided that",
+    "as long as",
+    "so that",
+    "in order to",
+    "to be eligible",
+    "because",
+    "subject to",
+    "although",
+    "while",
+)
+
+
+def _contains_conditional_marker(text: str) -> bool:
+    """Return whether a cleaned source sentence contains a whole conditional marker."""
+
+    lowered = f" {text.lower()} "
+    return any(
+        re.search(rf"\b{re.escape(marker)}\b", lowered)
+        for marker in CONDITIONAL_MARKERS
     )
 
 
@@ -194,7 +235,23 @@ class ClaimDecomposer:
             )
             if not text:
                 continue
-            if _is_condition_or_consequence_fragment(text):
+            marker_match = re.match(
+                r"^\s*(Unless|Except|Subject to|Provided that|If)\b",
+                source_sentence,
+                re.IGNORECASE,
+            )
+            if marker_match:
+                marker_word = marker_match.group(1).lower()
+                if not re.match(
+                    rf"^\s*{re.escape(marker_word)}\b",
+                    text,
+                    re.IGNORECASE,
+                ):
+                    text = source_sentence
+                    warning = f"Restored qualifier for C{len(claims) + 1:03d}"
+                    warnings.append(warning)
+                    logger.warning(warning)
+            if _is_condition_or_consequence_fragment(text) and not marker_match:
                 claim_id = f"C{len(claims) + 1:03d}"
                 warning = (
                     f"Dropped claim {claim_id}: standalone condition or "
@@ -276,6 +333,61 @@ class ClaimDecomposer:
             claim.model_copy(update={"claim_id": f"C{index:03d}"})
             for index, claim in enumerate(claims, start=1)
         ]
+
+        settings = EvidenceSettings()
+        if settings.decomposer_collapse_conditionals:
+            sentence_claim_counts: dict[str, int] = {}
+            for claim in claims:
+                source_key = re.sub(
+                    r"\s+",
+                    " ",
+                    claim.source_sentence.strip().lower(),
+                )
+                sentence_claim_counts[source_key] = (
+                    sentence_claim_counts.get(source_key, 0) + 1
+                )
+
+            collapsed: list[Claim] = []
+            collapsed_sources: set[str] = set()
+            for claim in claims:
+                source_cleaned = re.sub(
+                    r"\s+",
+                    " ",
+                    claim.source_sentence.strip(),
+                )
+                source_key = source_cleaned.lower()
+                if (
+                    _contains_conditional_marker(source_cleaned)
+                    and source_key not in collapsed_sources
+                ):
+                    original_count = sentence_claim_counts.get(
+                        source_key,
+                        1,
+                    )
+                    if original_count > 1:
+                        warning = (
+                            "Kept sentence as one claim to preserve its "
+                            f"condition (was {original_count} claims)"
+                        )
+                        warnings.append(warning)
+                        logger.warning(warning)
+                    collapsed.append(
+                        Claim(
+                            claim_id=f"C{len(collapsed) + 1:03d}",
+                            text=source_cleaned,
+                            source_sentence=source_cleaned,
+                        )
+                    )
+                    collapsed_sources.add(source_key)
+                elif source_key not in collapsed_sources:
+                    collapsed.append(
+                        claim.model_copy(
+                            update={"claim_id": f"C{len(collapsed) + 1:03d}"}
+                        )
+                    )
+                    collapsed_sources.add(source_key)
+
+            claims = collapsed
 
         if not claims:
             warning = "Claim decomposition produced no valid claims; used fallback."

@@ -4,6 +4,18 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
 
+function downloadReport(report) {
+  const blob = new Blob([JSON.stringify(report, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "reliable-rag-report.json";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function requestJson(path, options) {
   const response = await fetch(`${API_BASE_URL}${path}`, options);
   const data = await response.json();
@@ -52,6 +64,87 @@ function DocumentItem({ document, onDelete, deleting }) {
         {deleting ? "…" : "×"}
       </button>
     </article>
+  );
+}
+
+function FinalLabelCard({ claims, summary, report, onDownload }) {
+  const verdicts = claims.filter((claim) => claim.verdict);
+  if (verdicts.length === 0) return null;
+
+  const tooltips = {
+    SUPPORTED: "A passage in the documents states this.",
+    CONTRADICTED: "A passage says something different.",
+    UNSUPPORTED: "No passage states this. That does not mean it is false.",
+    UNCERTAIN: "The signals disagree or are weak; check the source yourself.",
+  };
+
+  return (
+    <section className="final-label-card" aria-label="Final label">
+      <div className="claims-heading">
+        <div>
+          <p className="eyebrow">Final label</p>
+          <h3>Claim results</h3>
+        </div>
+        {report && (
+          <button
+            className="download-button"
+            type="button"
+            onClick={() => onDownload(report)}
+          >
+            Download report (JSON)
+          </button>
+        )}
+      </div>
+      {summary?.summary && (
+        <p className="claims-explanation">{summary.summary}</p>
+      )}
+      <div className="final-label-rows">
+        {verdicts.map((claim) => {
+          const verdict = claim.verdict;
+          const reliability = Math.max(
+            0,
+            Math.min(100, Math.round(verdict.reliability_score * 100)),
+          );
+          return (
+            <article className="final-label-row" key={claim.claim_id}>
+              <div className="final-label-top">
+                <span
+                  className={`label-chip ${verdict.label.toLowerCase()}`}
+                  title={tooltips[verdict.label]}
+                >
+                  {verdict.label.charAt(0) +
+                    verdict.label.slice(1).toLowerCase()}
+                </span>
+                <strong>{claim.text}</strong>
+              </div>
+              <div className="reliability-row">
+                <span
+                  title="A combined score, not a probability. Thresholds are provisional."
+                >
+                  Score
+                </span>
+                <div className="reliability-bar">
+                  <span style={{ width: `${reliability}%` }} />
+                </div>
+                <strong>{reliability}%</strong>
+              </div>
+              {Array.isArray(verdict.reasons) && verdict.reasons.length > 0 && (
+                <ul className="verdict-reasons">
+                  {verdict.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              )}
+              {verdict.source && (
+                <p className="verdict-source">
+                  {verdict.source.doc_name}, page {verdict.source.page_number}
+                </p>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -154,16 +247,23 @@ function EvidenceCard({ claims }) {
                             <div className="meaning-check">
                               <h4>Meaning check</h4>
                               {item.nli.key_premise && (
-                                <details className="key-premise">
-                                  <summary>Key sentence checked</summary>
-                                  <p>{item.nli.key_premise}</p>
-                                </details>
+                                item.nli.key_premise.length <= 220 ? (
+                                  <p className="key-premise">
+                                    <strong>Key sentence checked:</strong>{" "}
+                                    {item.nli.key_premise}
+                                  </p>
+                                ) : (
+                                  <details className="key-premise">
+                                    <summary>Key sentence checked</summary>
+                                    <p>{item.nli.key_premise}</p>
+                                  </details>
+                                )
                               )}
                               {item.nli.max_contradiction != null &&
                                 item.nli.max_contradiction > 0.5 &&
                                 item.nli.max_contradiction_premise && (
                                   <p className="contradiction-premise">
-                                    A sentence in this passage may say the opposite:
+                                    Another sentence may conflict with this fact. It could describe a different situation, so check it yourself:
                                     {" "}
                                     {item.nli.max_contradiction_premise}
                                   </p>
@@ -342,6 +442,18 @@ function AnswerMessage({ message }) {
         <EvidenceCard claims={message.claims} />
       )}
 
+      {!message.error &&
+        evidenceEnabled &&
+        Array.isArray(message.claims) &&
+        message.claims.some((claim) => claim.verdict) && (
+          <FinalLabelCard
+            claims={message.claims}
+            summary={message.summary}
+            report={message.report}
+            onDownload={downloadReport}
+          />
+        )}
+
       {!message.error && evidenceEnabled && (
         <section
           className="coming-soon-card"
@@ -355,9 +467,11 @@ function AnswerMessage({ message }) {
                 : "Meaning check and final label"}
             </h3>
             <p>
-              {message.meaningCheckDone
-                ? "Final label: coming soon"
-                : "Coming soon"}
+              {message.claims.some((claim) => claim.verdict)
+                ? `Final label complete${message.labellingLatency != null ? ` · ${Number(message.labellingLatency).toFixed(2)}s` : ""}`
+                : message.meaningCheckDone
+                  ? "Final label: coming soon"
+                  : "Coming soon"}
             </p>
           </div>
         </section>
@@ -378,6 +492,7 @@ export default function App() {
   const [question, setQuestion] = useState("");
   const [topK, setTopK] = useState("4");
   const [asking, setAsking] = useState(false);
+  const [inputMode, setInputMode] = useState("ask");
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const currentMessageId = useRef(0);
@@ -468,14 +583,30 @@ export default function App() {
     setQuestion("");
     setAsking(true);
     try {
-      const data = await requestJson("/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: prompt,
-          top_k: Number(topK) || null,
-        }),
-      });
+      let data;
+      let decomposition;
+      if (inputMode === "statement") {
+        decomposition = await requestJson("/verify/text", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer: prompt, question: prompt }),
+        });
+        data = {
+          answer: prompt,
+          sources: [],
+          model_name: "Text check",
+          latency_seconds: 0,
+        };
+      } else {
+        data = await requestJson("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question: prompt,
+            top_k: Number(topK) || null,
+          }),
+        });
+      }
       const messageId = `${Date.now()}-${currentMessageId.current++}`;
       setMessages((current) => [
         ...current,
@@ -495,16 +626,18 @@ export default function App() {
         },
       ]);
       try {
-        const decomposition = await requestJson("/decompose", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            answer: data.answer,
-            original_chunk_ids: (data.sources || [])
-              .map((source) => source.chunk_id)
-              .filter(Boolean),
-          }),
-        });
+        if (!decomposition) {
+          decomposition = await requestJson("/decompose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              answer: data.answer,
+              original_chunk_ids: (data.sources || [])
+                .map((source) => source.chunk_id)
+                .filter(Boolean),
+            }),
+          });
+        }
         setMessages((current) =>
           current.map((message) =>
             message.id === messageId
@@ -520,6 +653,10 @@ export default function App() {
                     decomposition.stages_completed.includes("meaning_check"),
                   meaningLatency:
                     decomposition.stage_latencies?.meaning_check ?? null,
+                  labellingLatency:
+                    decomposition.stage_latencies?.labelling ?? null,
+                  summary: decomposition.summary,
+                  report: decomposition,
                 }
               : message,
           ),
@@ -661,6 +798,30 @@ export default function App() {
                 aria-label="Number of sources"
               />
             </label>
+          </div>
+
+          <div className="input-mode-row">
+            <div className="mode-toggle" role="group" aria-label="Input mode">
+              <button
+                type="button"
+                className={inputMode === "ask" ? "active" : ""}
+                onClick={() => setInputMode("ask")}
+              >
+                Ask the system
+              </button>
+              <button
+                type="button"
+                className={inputMode === "statement" ? "active" : ""}
+                onClick={() => setInputMode("statement")}
+              >
+                Check a statement
+              </button>
+            </div>
+            {inputMode === "statement" && (
+              <p>
+                Paste or type any statement to see whether your documents back it up.
+              </p>
+            )}
           </div>
 
           <div className="chat-messages" aria-live="polite">
