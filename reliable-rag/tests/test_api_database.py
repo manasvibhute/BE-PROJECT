@@ -36,8 +36,15 @@ class FakeLLM(LLMClient):
         self.model_name = "fake-model"
         self.calls = 0
 
-    def generate(self, prompt: str, system: str | None = None) -> str:
+    def generate(
+        self,
+        prompt: str,
+        system: str | None = None,
+        temperature: float | None = None,
+    ) -> str:
         self.calls += 1
+        if "Reply with only YES or NO." in prompt:
+            return "YES"
         return "Attendance is 75%."
 
 
@@ -57,10 +64,12 @@ def test_api_upload_ask_duplicate_delete_and_logs(tmp_path: Path) -> None:
     index_dir.mkdir()
     db_path = tmp_path / "rag.db"
     settings = Settings(
+        _env_file=None,
         raw_pdf_dir=raw_dir,
         index_dir=index_dir,
         database_path=db_path,
         max_upload_size_mb=50,
+        use_llm_gate=False,
     )
     llm = FakeLLM()
     pipeline = RAGPipeline(
@@ -69,6 +78,7 @@ def test_api_upload_ask_duplicate_delete_and_logs(tmp_path: Path) -> None:
         llm,
         top_k=4,
         index_dir=index_dir,
+        settings=settings,
     )
     application = create_app(settings=settings, pipeline=pipeline)
 
@@ -96,17 +106,38 @@ def test_api_upload_ask_duplicate_delete_and_logs(tmp_path: Path) -> None:
 
         ask = client.post(
             "/ask",
-            json={"question": "What is the attendance requirement?", "top_k": 2},
+            json={
+                "question": "What is the attendance requirement?",
+                "top_k": 2,
+                "context_mode": "force_context",
+            },
         )
         assert ask.status_code == 200
         body = ask.json()
         assert body["answer"] == "Attendance is 75%."
         assert body["sources"]
         assert body["sources"][0]["page_number"] == 1
+        assert body["question"] == "What is the attendance requirement?"
+        assert body["generation_path"] == "context"
+        assert body["gate_best_score"] is not None
+        assert body["retrieved_chunks"][0]["text"] == (
+            "Minimum attendance requirement is 75%."
+        )
+        assert set(body["retrieved_chunks"][0]) == {
+            "doc_name",
+            "page_number",
+            "chunk_id",
+            "text",
+            "score",
+        }
         assert body["model_name"] == "fake-model"
         assert set(body) == {
+            "question",
             "answer",
+            "retrieved_chunks",
             "sources",
+            "generation_path",
+            "gate_best_score",
             "model_name",
             "latency_seconds",
         }
@@ -157,10 +188,12 @@ def test_upload_replaces_previous_library(tmp_path: Path) -> None:
     raw_dir.mkdir()
     index_dir.mkdir()
     settings = Settings(
+        _env_file=None,
         raw_pdf_dir=raw_dir,
         index_dir=index_dir,
         database_path=tmp_path / "rag.db",
         max_upload_size_mb=50,
+        use_llm_gate=False,
     )
     llm = FakeLLM()
     pipeline = RAGPipeline(
@@ -169,6 +202,7 @@ def test_upload_replaces_previous_library(tmp_path: Path) -> None:
         llm,
         top_k=4,
         index_dir=index_dir,
+        settings=settings,
     )
     application = create_app(settings=settings, pipeline=pipeline)
 
@@ -217,9 +251,11 @@ def test_upload_replaces_previous_library(tmp_path: Path) -> None:
 
 def test_api_empty_question_and_no_relevant_documents(tmp_path: Path) -> None:
     settings = Settings(
+        _env_file=None,
         raw_pdf_dir=tmp_path / "raw",
         index_dir=tmp_path / "index",
         database_path=tmp_path / "rag.db",
+        use_llm_gate=False,
     )
     settings.raw_pdf_dir.mkdir()
     settings.index_dir.mkdir()
@@ -230,6 +266,7 @@ def test_api_empty_question_and_no_relevant_documents(tmp_path: Path) -> None:
         llm,
         top_k=4,
         index_dir=settings.index_dir,
+        settings=settings,
     )
     application = create_app(settings=settings, pipeline=pipeline)
 
@@ -239,11 +276,20 @@ def test_api_empty_question_and_no_relevant_documents(tmp_path: Path) -> None:
 
         answer = client.post("/ask", json={"question": "Unknown topic"})
         assert answer.status_code == 200
-        assert answer.json()["answer"] == "I could not find this in the provided documents."
+        assert answer.json()["answer"] == "Attendance is 75%."
+        assert answer.json()["question"] == "Unknown topic"
         assert answer.json()["sources"] == []
+        assert answer.json()["retrieved_chunks"] == []
+        assert answer.json()["generation_path"] == "no_context"
+        assert answer.json()["gate_best_score"] is None
+        assert llm.calls == 1
         assert set(answer.json()) == {
+            "question",
             "answer",
+            "retrieved_chunks",
             "sources",
+            "generation_path",
+            "gate_best_score",
             "model_name",
             "latency_seconds",
         }

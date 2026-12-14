@@ -33,6 +33,14 @@ Open `http://127.0.0.1:8001/health`. It should return:
 {"status":"ok"}
 ```
 
+The `/ask` endpoint accepts `context_mode` values `auto` (default),
+`force_context`, and `force_no_context`. Configure `RELEVANCE_THRESHOLD`,
+`USE_LLM_GATE`, and `REFUSAL_PATTERNS` in `.env`.
+
+`generation_path` and gate fields in `/ask` responses are for debugging and
+evaluation logging only. Verification layers must never read or use these
+fields.
+
 ## Run the Separate Frontend
 
 Start the API in one terminal from the project root:

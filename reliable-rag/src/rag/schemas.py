@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -34,10 +36,14 @@ class RetrievedChunk(BaseModel):
 
 
 class QueryResponse(BaseModel):
-    """The answer and source chunks returned for a query."""
+    """The answer, retrieval results, and answer-generation diagnostics."""
 
+    question: str
     answer: str
     retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
+    # Debug/evaluation metadata only; verification layers must never read these.
+    generation_path: Literal["context", "no_context"]
+    gate_best_score: float | None
     model_name: str
     top_k: int
     latency_seconds: float

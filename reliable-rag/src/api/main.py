@@ -4,7 +4,7 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
 import fitz
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -21,7 +21,7 @@ from rag.config import Settings
 from rag.embeddings import SentenceTransformerEmbedder
 from rag.ingestion import load_pdf
 from rag.llm import OllamaClient
-from rag.pipeline import NOT_FOUND_ANSWER, RAGPipeline
+from rag.pipeline import RAGPipeline
 from rag.preprocessing import clean_pages
 from rag.vector_store import FAISSVectorStore
 from verify.claim_decomposer import ClaimDecomposer
@@ -41,6 +41,7 @@ class AskRequest(BaseModel):
 
     question: str = Field(min_length=1)
     top_k: int | None = Field(default=None, ge=1)
+    context_mode: Literal["auto", "force_context", "force_no_context"] = "auto"
 
 
 class DecomposeRequest(BaseModel):
@@ -85,6 +86,7 @@ def create_app(
                 llm,
                 top_k=resolved_settings.top_k,
                 index_dir=resolved_settings.index_dir,
+                settings=resolved_settings,
             )
             application.state.claim_decomposer = ClaimDecomposer(llm)
             application.state.evidence_retriever = EvidenceRetriever(
@@ -531,7 +533,10 @@ def create_app(
         if request.top_k is not None:
             pipeline_instance.top_k = request.top_k
         try:
-            response = pipeline_instance.answer(question)
+            response = pipeline_instance.answer(
+                question,
+                context_mode=request.context_mode,
+            )
         except RuntimeError as error:
             raise HTTPException(
                 status_code=503,
@@ -555,6 +560,16 @@ def create_app(
             }
             for item in response.retrieved_chunks
         ]
+        retrieved_chunks = [
+            {
+                "doc_name": item.chunk.doc_name,
+                "page_number": item.chunk.page_number,
+                "chunk_id": item.chunk.chunk_id,
+                "text": item.chunk.text,
+                "score": item.score,
+            }
+            for item in response.retrieved_chunks
+        ]
         database.log_query(
             resolved_settings.database_path,
             question,
@@ -565,8 +580,12 @@ def create_app(
             sources,
         )
         return {
+            "question": response.question,
             "answer": response.answer,
+            "retrieved_chunks": retrieved_chunks,
             "sources": sources,
+            "generation_path": response.generation_path,
+            "gate_best_score": response.gate_best_score,
             "model_name": response.model_name,
             "latency_seconds": response.latency_seconds,
         }

@@ -1,5 +1,4 @@
 import logging
-import re
 import time
 from abc import ABC, abstractmethod
 
@@ -10,23 +9,17 @@ from .config import Settings
 
 logger = logging.getLogger(__name__)
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
-_OPEN_THINK_BLOCK_RE = re.compile(r"<think>.*", flags=re.DOTALL | re.IGNORECASE)
-
-
-def strip_thinking(text: str) -> str:
-    """Remove Qwen thinking blocks from model output."""
-
-    cleaned = _THINK_BLOCK_RE.sub("", text)
-    cleaned = _OPEN_THINK_BLOCK_RE.sub("", cleaned)
-    return cleaned.strip()
-
 
 class LLMClient(ABC):
     """Abstract interface for text generation."""
 
     @abstractmethod
-    def generate(self, prompt: str, system: str | None = None) -> str:
+    def generate(
+        self,
+        prompt: str,
+        system: str | None = None,
+        temperature: float | None = None,
+    ) -> str:
         """Generate a response for a prompt."""
 
         raise NotImplementedError
@@ -60,8 +53,13 @@ class OllamaClient(LLMClient):
         if self.num_ctx <= 0:
             raise ValueError("Ollama num_ctx must be greater than zero")
 
-    def generate(self, prompt: str, system: str | None = None) -> str:
-        """Call Ollama and return clean generated text."""
+    def generate(
+        self,
+        prompt: str,
+        system: str | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        """Call Ollama and return generated text."""
 
         messages: list[dict[str, str]] = []
         if system:
@@ -73,9 +71,10 @@ class OllamaClient(LLMClient):
             "model": self.model_name,
             "messages": messages,
             "stream": False,
-            "think": False,
             "options": {
-                "temperature": self.temperature,
+                "temperature": (
+                    temperature if temperature is not None else self.temperature
+                ),
                 "seed": self.seed,
                 "num_ctx": self.num_ctx,
             },
@@ -115,11 +114,10 @@ class OllamaClient(LLMClient):
         if not isinstance(content, str):
             raise RuntimeError("Ollama returned non-text content")
 
-        cleaned = strip_thinking(content)
         logger.info(
             "Ollama model=%s latency=%.3fs output_chars=%d",
             self.model_name,
             latency,
-            len(cleaned),
+            len(content),
         )
-        return cleaned
+        return content
